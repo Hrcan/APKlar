@@ -15,5 +15,5 @@ Reklamsız, sunucusuz, tamamen cihaz içinde çalışan kişisel medya indirme u
 - **Telefon + Tablet Uyumlu Arayüz:** Telefonda alt gezinme çubuğu, Tab S8+ FE gibi geniş ekranlarda yan gezinme çubuğu (NavigationRail) ile uyarlanır.
 
 ## Kurulum
-1. Bu deponun **Releases** bölümünden `Hrcan-v1.0.0-arm64-v8a.apk` dosyasını S26 Ultra veya Tab S8+ FE cihazına indir.
+1. Bu depodaki [`releases/Hrcan-v1.0.0-arm64-v8a.apk`](releases/Hrcan-v1.0.0-arm64-v8a.apk) dosyasını S26 Ultra veya Tab S8+ FE cihazına indir.
 2. Dosyaya dokun ve Samsung'da *"Bilinmeyen uygulamaları yükle"* iznine onay vererek kur.
