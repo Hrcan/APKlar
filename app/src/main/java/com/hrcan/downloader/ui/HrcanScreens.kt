@@ -1064,7 +1064,7 @@ private fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "Hrcan v1.0.2 • arm64-v8a (S26 Ultra & Tab S8+ FE)",
+                    text = "Hrcan v1.0.3 • arm64-v8a (S26 Ultra & Tab S8+ FE)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
