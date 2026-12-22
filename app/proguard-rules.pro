@@ -1,0 +1,3 @@
+-keep class com.yausername.** { *; }
+-dontwarn com.yausername.**
+-keep class com.hrcan.downloader.model.** { *; }

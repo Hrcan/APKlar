@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hrcan</string>
+    <string name="share_action_label">Hrcan ile İndir</string>
+</resources>
