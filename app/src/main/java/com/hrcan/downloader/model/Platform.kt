@@ -14,7 +14,8 @@ enum class Platform(
     FACEBOOK("Facebook", "Facebook", Color(0xFF3B82F6)),
     REDDIT("Reddit", "Reddit", Color(0xFFFF6B35)),
     THREADS("Threads", "Threads", Color(0xFFA78BFA)),
-    OTHER("Diğer", "Diger", Color(0xFF10B981));
+    PINTEREST("Pinterest", "Pinterest", Color(0xFFE60023)),
+    OTHER("Web", "Web", Color(0xFF10B981));
 
     companion object {
         private val URL_REGEX = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
@@ -35,13 +36,17 @@ enum class Platform(
                 lower.contains("facebook.com") || lower.contains("fb.watch") || lower.contains("fb.com") -> FACEBOOK
                 lower.contains("reddit.com") || lower.contains("redd.it") -> REDDIT
                 lower.contains("threads.net") || lower.contains("threads.com") -> THREADS
+                lower.contains("pinterest.com") || lower.contains("pin.it") -> PINTEREST
                 else -> OTHER
             }
         }
 
         fun fromFolderName(name: String): Platform {
-            return entries.firstOrNull { it.folderName.equals(name, ignoreCase = true) || it.name.equals(name, ignoreCase = true) }
-                ?: OTHER
+            return entries.firstOrNull {
+                it.folderName.equals(name, ignoreCase = true) ||
+                    it.name.equals(name, ignoreCase = true) ||
+                    (name.equals("Diger", ignoreCase = true) && it == OTHER)
+            } ?: OTHER
         }
     }
 }

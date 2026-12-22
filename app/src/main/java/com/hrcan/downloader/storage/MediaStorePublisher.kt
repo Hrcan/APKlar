@@ -30,20 +30,25 @@ object MediaStorePublisher {
     ): PublishedMedia {
         val ext = sourceFile.extension.lowercase().ifBlank { "mp4" }
         val mediaType = when (ext) {
-            "jpg", "jpeg", "png", "webp", "heic" -> MediaType.IMAGE
-            "mp3", "m4a", "opus", "ogg", "wav", "flac" -> MediaType.AUDIO
+            "jpg", "jpeg", "png", "webp", "heic", "gif", "avif" -> MediaType.IMAGE
+            "mp3", "m4a", "opus", "ogg", "wav", "flac", "aac" -> MediaType.AUDIO
             else -> MediaType.VIDEO
         }
         val mimeType = when (ext) {
             "jpg", "jpeg" -> "image/jpeg"
             "png" -> "image/png"
             "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "avif" -> "image/avif"
             "heic" -> "image/heic"
             "mp3" -> "audio/mpeg"
-            "m4a" -> "audio/mp4"
+            "m4a", "aac" -> "audio/mp4"
             "opus", "ogg" -> "audio/ogg"
+            "wav" -> "audio/wav"
+            "flac" -> "audio/flac"
             "webm" -> "video/webm"
             "mkv" -> "video/x-matroska"
+            "mov" -> "video/quicktime"
             else -> "video/mp4"
         }
 

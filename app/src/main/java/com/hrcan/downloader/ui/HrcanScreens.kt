@@ -328,7 +328,7 @@ private fun DownloadScreen(
                     onValueChange = { viewModel.onUrlChange(it) },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = {
-                        Text("Instagram, TikTok, YouTube veya X linkini yapıştır...")
+                        Text("Instagram, TikTok, YouTube veya herhangi bir web/medya linki...")
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
@@ -435,7 +435,7 @@ private fun DownloadScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(Platform.entries.filter { it != Platform.OTHER }) { platform ->
+                    items(Platform.entries) { platform ->
                         PlatformBadge(platform = platform)
                     }
                 }
@@ -1064,7 +1064,7 @@ private fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "Hrcan v1.0.1 • arm64-v8a (S26 Ultra & Tab S8+ FE)",
+                    text = "Hrcan v1.0.2 • arm64-v8a (S26 Ultra & Tab S8+ FE)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
