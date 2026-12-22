@@ -1,5 +1,6 @@
 package com.hrcan.downloader.engine
 
+import android.content.Context
 import com.hrcan.downloader.auth.InstagramAuthManager
 import com.hrcan.downloader.log.AppLogger
 import okhttp3.OkHttpClient
@@ -18,8 +19,11 @@ data class ExtractedMedia(
 )
 
 class InstagramExtractor(
+    private val context: Context,
     private val authManager: InstagramAuthManager
 ) {
+    private val webViewExtractor = InstagramWebViewExtractor(context)
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
@@ -31,8 +35,10 @@ class InstagramExtractor(
         private const val IG_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
         private const val WEB_APP_ID = "936619743392459"
         private const val GRAPHQL_POST_DOC_ID = "8845758582119845"
-        private const val USER_AGENT =
+        private const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 16; SM-S948B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        private const val IG_ANDROID_USER_AGENT =
+            "Instagram 361.0.0.46.88 Android (35/15; 450dpi; 1080x2340; samsung; SM-S948B; pa3q; qcom; tr_TR; 665963281)"
 
         private val SHORTCODE_REGEX = Regex("""instagram\.com/(?:[^/]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""")
         private val STORY_REGEX = Regex("""instagram\.com/stories/([^/]+)/(\d+)""")
@@ -48,14 +54,13 @@ class InstagramExtractor(
         return STORY_REGEX.containsMatchIn(url)
     }
 
-    fun resolveAndDownload(
+    suspend fun resolveAndDownload(
         rawUrl: String,
         workDir: File,
         onStatus: (String, Float) -> Unit
     ): List<File> {
         onStatus("Instagram bağlantısı çözümleniyor...", -1f)
 
-        // Only follow redirects for short/share links; never clobber an existing /p/ or /reel/ URL with /accounts/login
         val needsRedirectResolve = !SHORTCODE_REGEX.containsMatchIn(rawUrl) && !STORY_REGEX.containsMatchIn(rawUrl)
         val resolvedUrl = if (needsRedirectResolve) resolveRedirectUrl(rawUrl) else rawUrl
         AppLogger.i("IG", "Hedef URL: $resolvedUrl (Girişli: ${authManager.isLoggedIn()})")
@@ -69,6 +74,10 @@ class InstagramExtractor(
             AppLogger.i("IG", "Hikaye algılandı, storyId=$storyId")
             if (authManager.isLoggedIn()) {
                 mediaItems.addAll(fetchViaMediaInfoApi(storyId, resolvedUrl))
+                if (mediaItems.isEmpty()) {
+                    onStatus("Tarayıcı oturumu ile hikaye çekiliyor...", -1f)
+                    mediaItems.addAll(webViewExtractor.extract(resolvedUrl, storyId, storyId))
+                }
             } else {
                 AppLogger.w("IG", "Hikaye indirmek için Instagram girişi gerekli.")
             }
@@ -79,24 +88,24 @@ class InstagramExtractor(
         if (mediaItems.isEmpty() && codeMatch != null) {
             val shortcode = codeMatch.groupValues[1]
             val mediaId = shortcodeToMediaId(shortcode)
+            val canonicalPageUrl = "https://www.instagram.com/p/$shortcode/"
             AppLogger.i("IG", "Shortcode=$shortcode -> mediaId=$mediaId")
 
-            // Layer 1: Authenticated www.instagram.com/api/v1/media/{mediaId}/info/
+            // Layer 1: Authenticated API (www.instagram.com with CORS headers + i.instagram.com with IG Android UA)
             if (authManager.isLoggedIn() && mediaId != null) {
-                mediaItems.addAll(fetchViaMediaInfoApi(mediaId, "https://www.instagram.com/p/$shortcode/"))
+                mediaItems.addAll(fetchViaMediaInfoApi(mediaId, canonicalPageUrl))
             }
 
-            // Layer 2: Instagram Web GraphQL query (works both logged-in and often logged-out)
+            // Layer 2: Headless logged-in WebView (runs genuine same-origin fetch + DOM scrape)
+            if (mediaItems.isEmpty()) {
+                onStatus("Instagram gönderisi tarayıcı motoruyla alınıyor...", -1f)
+                mediaItems.addAll(webViewExtractor.extract(canonicalPageUrl, mediaId, shortcode))
+            }
+
+            // Layer 3: GraphQL + HTML fallback
             if (mediaItems.isEmpty()) {
                 mediaItems.addAll(fetchViaGraphQl(shortcode))
             }
-
-            // Layer 3: Legacy ?__a=1&__d=dis JSON endpoint with cookies
-            if (mediaItems.isEmpty() && authManager.isLoggedIn()) {
-                mediaItems.addAll(fetchViaLegacyJson(shortcode))
-            }
-
-            // Layer 4: Post HTML & Embed HTML fallback (og:video, og:image, embedded JSON)
             if (mediaItems.isEmpty()) {
                 mediaItems.addAll(fetchViaEmbedAndPageHtml(shortcode))
             }
@@ -132,7 +141,7 @@ class InstagramExtractor(
         return try {
             val reqBuilder = Request.Builder()
                 .url(url)
-                .header("User-Agent", USER_AGENT)
+                .header("User-Agent", BROWSER_USER_AGENT)
                 .get()
             authManager.getRawCookieHeader()?.let { reqBuilder.header("Cookie", it) }
 
@@ -165,30 +174,40 @@ class InstagramExtractor(
         val cookieHeader = authManager.getRawCookieHeader() ?: return emptyList()
         val csrfToken = authManager.getCookieValue("csrftoken") ?: ""
 
-        // Prefer www.instagram.com (same origin as WebView cookies), fallback to i.instagram.com
-        val endpoints = listOf(
-            "https://www.instagram.com/api/v1/media/$mediaId/info/",
-            "https://i.instagram.com/api/v1/media/$mediaId/info/"
-        )
+        // 1) www.instagram.com with proper CORS Sec-Fetch-* headers
+        val wwwReq = Request.Builder()
+            .url("https://www.instagram.com/api/v1/media/$mediaId/info/")
+            .header("User-Agent", BROWSER_USER_AGENT)
+            .header("Cookie", cookieHeader)
+            .header("X-IG-App-ID", WEB_APP_ID)
+            .header("X-ASBD-ID", "129477")
+            .header("X-CSRFToken", csrfToken)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Referer", referer)
+            .header("Origin", "https://www.instagram.com")
+            .header("Sec-Fetch-Dest", "empty")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("Accept", "*/*")
+            .build()
 
-        for (apiUrl in endpoints) {
-            val request = Request.Builder()
-                .url(apiUrl)
-                .header("User-Agent", USER_AGENT)
-                .header("Cookie", cookieHeader)
-                .header("X-IG-App-ID", WEB_APP_ID)
-                .header("X-ASBD-ID", "129477")
-                .header("X-CSRFToken", csrfToken)
-                .header("X-Requested-With", "XMLHttpRequest")
-                .header("Referer", referer)
-                .header("Accept", "*/*")
-                .build()
+        // 2) i.instagram.com with authentic Instagram Android User-Agent
+        val mobileReq = Request.Builder()
+            .url("https://i.instagram.com/api/v1/media/$mediaId/info/")
+            .header("User-Agent", IG_ANDROID_USER_AGENT)
+            .header("Cookie", cookieHeader)
+            .header("X-IG-App-ID", WEB_APP_ID)
+            .header("X-CSRFToken", csrfToken)
+            .header("Accept", "*/*")
+            .build()
 
+        for (request in listOf(wwwReq, mobileReq)) {
             val items = try {
                 client.newCall(request).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
-                    AppLogger.i("IG-API", "HTTP ${resp.code} ($apiUrl) len=${body.length}")
-                    if (!resp.isSuccessful || !body.trimStart().startsWith("{")) {
+                    val isJson = body.trimStart().startsWith("{")
+                    AppLogger.i("IG-API", "HTTP ${resp.code} (${request.url.host}) json=$isJson len=${body.length}")
+                    if (!resp.isSuccessful || !isJson) {
                         emptyList()
                     } else {
                         parseMediaInfoJson(body)
@@ -209,9 +228,12 @@ class InstagramExtractor(
 
         val reqBuilder = Request.Builder()
             .url(gqlUrl)
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", BROWSER_USER_AGENT)
             .header("X-IG-App-ID", WEB_APP_ID)
             .header("X-Requested-With", "XMLHttpRequest")
+            .header("Sec-Fetch-Dest", "empty")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Site", "same-origin")
             .header("Referer", "https://www.instagram.com/p/$shortcode/")
             .header("Accept", "*/*")
 
@@ -227,31 +249,6 @@ class InstagramExtractor(
             }
         } catch (e: Exception) {
             AppLogger.e("IG-GQL", "GraphQL hatası: ${e.message}", e)
-            emptyList()
-        }
-    }
-
-    private fun fetchViaLegacyJson(shortcode: String): List<ExtractedMedia> {
-        val cookieHeader = authManager.getRawCookieHeader() ?: return emptyList()
-        val url = "https://www.instagram.com/p/$shortcode/?__a=1&__d=dis"
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .header("Cookie", cookieHeader)
-            .header("X-IG-App-ID", WEB_APP_ID)
-            .header("Accept", "application/json")
-            .build()
-
-        return try {
-            client.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                AppLogger.i("IG-JSON", "HTTP ${resp.code} len=${body.length}")
-                if (!resp.isSuccessful || !body.trimStart().startsWith("{")) return emptyList()
-                val fromItems = parseMediaInfoJson(body)
-                if (fromItems.isNotEmpty()) fromItems else parseGraphQlJson(body, shortcode)
-            }
-        } catch (e: Exception) {
-            AppLogger.e("IG-JSON", "JSON hatası: ${e.message}", e)
             emptyList()
         }
     }
@@ -359,7 +356,7 @@ class InstagramExtractor(
         for (pageUrl in urlsToTry) {
             val reqBuilder = Request.Builder()
                 .url(pageUrl)
-                .header("User-Agent", USER_AGENT)
+                .header("User-Agent", BROWSER_USER_AGENT)
                 .header("Accept", "text/html,application/xhtml+xml")
 
             authManager.getRawCookieHeader()?.let { reqBuilder.header("Cookie", it) }
@@ -383,7 +380,6 @@ class InstagramExtractor(
     private fun extractMediaFromHtml(html: String, title: String): List<ExtractedMedia> {
         val found = mutableListOf<ExtractedMedia>()
 
-        // 1) video_url in embedded JSON
         val videoRegex = Regex(""""video_url"\s*:\s*"(https?:[^"]+)"""")
         val videoMatches = videoRegex.findAll(html).map { unescapeJsonUrl(it.groupValues[1]) }.distinct().toList()
         if (videoMatches.isNotEmpty()) {
@@ -391,7 +387,6 @@ class InstagramExtractor(
             return found
         }
 
-        // 2) display_url in embedded JSON (often contains all carousel images)
         val imgRegex = Regex(""""display_url"\s*:\s*"(https?:[^"]+)"""")
         val imgMatches = imgRegex.findAll(html).map { unescapeJsonUrl(it.groupValues[1]) }.distinct().toList()
         if (imgMatches.isNotEmpty()) {
@@ -399,14 +394,12 @@ class InstagramExtractor(
             return found
         }
 
-        // 3) EmbeddedMediaImage in embed/captioned HTML
         val embedImgRegex = Regex("""class="EmbeddedMediaImage"[^>]*src="([^"]+)"""")
         embedImgRegex.find(html)?.let { match ->
             found.add(ExtractedMedia(url = match.groupValues[1].replace("&amp;", "&"), isVideo = false, title = title))
             return found
         }
 
-        // 4) OpenGraph og:video / og:image meta tags
         val ogVideo = Regex("""<meta[^>]+property=["']og:video["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
             .find(html)?.groupValues?.get(1)?.replace("&amp;", "&")
         if (!ogVideo.isNullOrBlank()) {
@@ -433,7 +426,7 @@ class InstagramExtractor(
     private fun downloadDirect(url: String, target: File, onProgress: (Float) -> Unit) {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", BROWSER_USER_AGENT)
             .build()
 
         client.newCall(req).execute().use { resp ->

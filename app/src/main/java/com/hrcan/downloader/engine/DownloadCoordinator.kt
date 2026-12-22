@@ -19,7 +19,7 @@ class DownloadCoordinator(
     val ytDlpEngine: YtDlpEngine,
     val historyStore: DownloadHistoryStore
 ) {
-    private val instagramExtractor = InstagramExtractor(authManager)
+    private val instagramExtractor = InstagramExtractor(context, authManager)
     private val webMediaExtractor = WebMediaExtractor()
 
     suspend fun downloadUrl(
