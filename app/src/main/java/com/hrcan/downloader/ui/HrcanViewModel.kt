@@ -270,12 +270,12 @@ class HrcanViewModel(application: Application) : AndroidViewModel(application) {
                 raw.contains("Requested content is not available", ignoreCase = true) ||
                 raw.contains("rate-limit", ignoreCase = true) -> {
                 if (platform == Platform.INSTAGRAM && !authManager.isLoggedIn()) {
-                    "Instagram bu içerik için giriş istiyor. Üstteki Instagram butonundan veya Ayarlar'dan giriş yapıp tekrar deneyin."
+                    "Instagram bu içerik için giriş istiyor. Üstteki IG Giriş butonundan giriş yapıp tekrar deneyin.\n\nDetay: $raw"
                 } else {
-                    "İçerik alınamadı (hesap gizli veya erişim kısıtlı olabilir): ${raw.take(180)}"
+                    "İçerik alınamadı (hesap gizli veya erişim kısıtlı olabilir):\n$raw"
                 }
             }
-            else -> raw.take(240)
+            else -> raw
         }
     }
 }

@@ -24,14 +24,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -40,12 +46,10 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Login
-import androidx.compose.material.icons.rounded.Logout
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
@@ -69,6 +73,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,9 +87,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hrcan.downloader.log.AppLogger
+import com.hrcan.downloader.log.LogLevel
 import com.hrcan.downloader.model.ActiveDownload
 import com.hrcan.downloader.model.DownloadItem
 import com.hrcan.downloader.model.DownloadMode
@@ -98,6 +108,7 @@ import java.util.Locale
 private enum class HrcanTab(val label: String, val icon: ImageVector) {
     DOWNLOAD("İndir", Icons.Rounded.Download),
     HISTORY("Geçmiş", Icons.Rounded.History),
+    LOGS("Loglar", Icons.Rounded.Terminal),
     SETTINGS("Ayarlar", Icons.Rounded.Settings)
 }
 
@@ -116,8 +127,9 @@ fun HrcanRootScreen(viewModel: HrcanViewModel) {
     val configuration = LocalConfiguration.current
     val isTabletOrWide = configuration.screenWidthDp >= 600
 
+    val openLogsTab: () -> Unit = { selectedTabIndex = HrcanTab.LOGS.ordinal }
+
     if (isTabletOrWide) {
-        // Tablet / Galaxy Tab S8+ FE adaptive layout with NavigationRail
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -164,12 +176,11 @@ fun HrcanRootScreen(viewModel: HrcanViewModel) {
                         .widthIn(max = 760.dp)
                         .fillMaxSize()
                 ) {
-                    TabContent(selectedTab, state, viewModel)
+                    TabContent(selectedTab, state, viewModel, openLogsTab)
                 }
             }
         }
     } else {
-        // Phone / Galaxy S26 Ultra layout with Bottom NavigationBar
         Scaffold(
             bottomBar = {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
@@ -189,7 +200,7 @@ fun HrcanRootScreen(viewModel: HrcanViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                TabContent(selectedTab, state, viewModel)
+                TabContent(selectedTab, state, viewModel, openLogsTab)
             }
         }
     }
@@ -199,11 +210,13 @@ fun HrcanRootScreen(viewModel: HrcanViewModel) {
 private fun TabContent(
     tab: HrcanTab,
     state: HrcanUiState,
-    viewModel: HrcanViewModel
+    viewModel: HrcanViewModel,
+    onOpenLogs: () -> Unit
 ) {
     when (tab) {
-        HrcanTab.DOWNLOAD -> DownloadScreen(state = state, viewModel = viewModel)
+        HrcanTab.DOWNLOAD -> DownloadScreen(state = state, viewModel = viewModel, onOpenLogs = onOpenLogs)
         HrcanTab.HISTORY -> HistoryScreen(state = state, viewModel = viewModel)
+        HrcanTab.LOGS -> LogsScreen()
         HrcanTab.SETTINGS -> SettingsScreen(state = state, viewModel = viewModel)
     }
 }
@@ -211,7 +224,8 @@ private fun TabContent(
 @Composable
 private fun DownloadScreen(
     state: HrcanUiState,
-    viewModel: HrcanViewModel
+    viewModel: HrcanViewModel,
+    onOpenLogs: () -> Unit
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -227,7 +241,6 @@ private fun DownloadScreen(
             .padding(horizontal = 20.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -247,7 +260,6 @@ private fun DownloadScreen(
                 )
             }
 
-            // Quick Instagram session pill
             Surface(
                 onClick = { viewModel.openInstagramLogin() },
                 shape = RoundedCornerShape(50),
@@ -263,7 +275,7 @@ private fun DownloadScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = if (state.isInstagramLoggedIn) Icons.Rounded.VerifiedUser else Icons.Rounded.Login,
+                        imageVector = if (state.isInstagramLoggedIn) Icons.Rounded.VerifiedUser else Icons.AutoMirrored.Rounded.Login,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                         tint = if (state.isInstagramLoggedIn) {
@@ -286,7 +298,6 @@ private fun DownloadScreen(
             }
         }
 
-        // Main Input Card
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
@@ -344,7 +355,6 @@ private fun DownloadScreen(
                     }
                 )
 
-                // Compact mode pills: default is 1-tap Max Video + Audio
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -367,7 +377,6 @@ private fun DownloadScreen(
                     )
                 }
 
-                // One-Tap Primary Download Button
                 Button(
                     onClick = {
                         if (state.urlInput.isBlank()) {
@@ -399,18 +408,17 @@ private fun DownloadScreen(
             }
         }
 
-        // Active Download / Result Card
         AnimatedVisibility(visible = state.activeDownload.state != DownloadState.IDLE) {
             ActiveDownloadCard(
                 active = state.activeDownload,
                 onCancel = { viewModel.cancelDownload() },
                 onDismiss = { viewModel.clearActiveDownload() },
                 onOpen = { item -> openMediaInGallery(context, item) },
-                onShare = { item -> shareMedia(context, item) }
+                onShare = { item -> shareMedia(context, item) },
+                onOpenLogs = onOpenLogs
             )
         }
 
-        // Supported platforms & Folder grouping info card
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
@@ -447,8 +455,11 @@ private fun ActiveDownloadCard(
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
     onOpen: (DownloadItem) -> Unit,
-    onShare: (DownloadItem) -> Unit
+    onShare: (DownloadItem) -> Unit,
+    onOpenLogs: () -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val isRunning = active.state == DownloadState.PREPARING ||
         active.state == DownloadState.DOWNLOADING ||
         active.state == DownloadState.SAVING
@@ -469,6 +480,7 @@ private fun ActiveDownloadCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -532,11 +544,35 @@ private fun ActiveDownloadCard(
             }
 
             if (active.state == DownloadState.ERROR && !active.errorMessage.isNullOrBlank()) {
-                Text(
-                    text = active.errorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
+                SelectionContainer {
+                    Text(
+                        text = active.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = onOpenLogs,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Logları Gör")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val text = AppLogger.exportText().ifBlank { active.errorMessage }
+                            clipboard.setText(AnnotatedString(text))
+                            Toast.makeText(context, "Loglar panoya kopyalandı", Toast.LENGTH_SHORT).show()
+                        },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Log Kopyala")
+                    }
+                }
             }
 
             if (active.state == DownloadState.SUCCESS && active.savedItems.isNotEmpty()) {
@@ -565,7 +601,7 @@ private fun ActiveDownloadCard(
                         onClick = { onOpen(first) },
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Galeride Aç")
                     }
@@ -576,6 +612,114 @@ private fun ActiveDownloadCard(
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Paylaş")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogsScreen() {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val entries by AppLogger.entries.collectAsState()
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(entries.size) {
+        if (entries.isNotEmpty()) {
+            listState.animateScrollToItem(entries.lastIndex)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(
+                    text = "Uygulama Logları",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${entries.size} kayıt",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val txt = AppLogger.exportText()
+                        if (txt.isBlank()) {
+                            Toast.makeText(context, "Kopyalanacak log yok", Toast.LENGTH_SHORT).show()
+                        } else {
+                            clipboard.setText(AnnotatedString(txt))
+                            Toast.makeText(context, "Tüm loglar kopyalandı", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Kopyala")
+                }
+                TextButton(onClick = { AppLogger.clear() }) {
+                    Text("Temizle", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF080D12)
+        ) {
+            if (entries.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Henüz log kaydı yok. Bir indirme başlattığında tüm adımlar burada görünecek.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(24.dp)
+                    )
+                }
+            } else {
+                SelectionContainer {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(entries, key = { it.id }) { entry ->
+                            val color = when (entry.level) {
+                                LogLevel.ERROR -> Color(0xFFF87171)
+                                LogLevel.WARN -> Color(0xFFFBBF24)
+                                LogLevel.INFO -> Color(0xFFD1D5DB)
+                            }
+                            Text(
+                                text = entry.formatLine(),
+                                color = color,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
                     }
                 }
             }
@@ -627,7 +771,6 @@ private fun HistoryScreen(
             }
         }
 
-        // Platform filter chips (grouping visibility)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 FilterChip(
@@ -788,7 +931,6 @@ private fun SettingsScreen(
             fontWeight = FontWeight.Bold
         )
 
-        // Instagram Account Card
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
@@ -831,7 +973,7 @@ private fun SettingsScreen(
                         onClick = { viewModel.openInstagramLogin() },
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(if (state.isInstagramLoggedIn) "Hesabı Yenile" else "Instagram ile Giriş Yap")
                     }
@@ -842,7 +984,7 @@ private fun SettingsScreen(
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                         ) {
-                            Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Çıkış")
                         }
@@ -851,7 +993,6 @@ private fun SettingsScreen(
             }
         }
 
-        // Engine Update Card
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
@@ -902,7 +1043,6 @@ private fun SettingsScreen(
             }
         }
 
-        // Folder Grouping Info Card
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
@@ -924,7 +1064,7 @@ private fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "Hrcan v1.0.0 • arm64-v8a (S26 Ultra & Tab S8+ FE)",
+                    text = "Hrcan v1.0.1 • arm64-v8a (S26 Ultra & Tab S8+ FE)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

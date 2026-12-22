@@ -2,6 +2,7 @@ package com.hrcan.downloader.engine
 
 import android.content.Context
 import com.hrcan.downloader.auth.InstagramAuthManager
+import com.hrcan.downloader.log.AppLogger
 import com.hrcan.downloader.model.DownloadItem
 import com.hrcan.downloader.model.DownloadMode
 import com.hrcan.downloader.model.Platform
@@ -30,6 +31,7 @@ class DownloadCoordinator(
             ?: throw IllegalArgumentException("Geçerli bir bağlantı bulunamadı.")
 
         val platform = Platform.detect(cleanUrl)
+        AppLogger.i("INDIR", "Başladı: $cleanUrl | Platform=${platform.displayName} | Mod=${mode.name}")
         val workDir = File(context.cacheDir, "work/$processId").apply { mkdirs() }
 
         try {
@@ -45,15 +47,19 @@ class DownloadCoordinator(
                 (instagramExtractor.isPostOrCarouselUrl(cleanUrl) || instagramExtractor.isStoryUrl(cleanUrl))
 
             if (preferNativeInstagram) {
+                AppLogger.i("INDIR", "Instagram yerel fotoğraf/hikaye çözücü deneniyor...")
                 val nativeFiles = runCatching {
                     instagramExtractor.resolveAndDownload(cleanUrl, workDir) { msg, prog ->
                         onProgress(prog, msg)
                     }
+                }.onFailure { err ->
+                    AppLogger.w("INDIR", "Yerel IG çözücü hata verdi: ${err.message}")
                 }.getOrDefault(emptyList())
 
                 if (nativeFiles.isNotEmpty()) {
                     downloadedFiles.addAll(nativeFiles)
                 } else {
+                    AppLogger.i("INDIR", "Yerel IG boş döndü, yt-dlp motoruna geçiliyor...")
                     onProgress(-1f, "Video motoru deneniyor...")
                     downloadedFiles.addAll(
                         ytDlpEngine.download(cleanUrl, platform, mode, cookiesFile, workDir, processId, onProgress)
@@ -66,7 +72,7 @@ class DownloadCoordinator(
                 if (ytResult.isSuccess && ytResult.getOrNull()?.isNotEmpty() == true) {
                     downloadedFiles.addAll(ytResult.getOrThrow())
                 } else if (platform == Platform.INSTAGRAM && mode == DownloadMode.MAX_VIDEO) {
-                    // Fallback to native Instagram extractor (e.g. photo posts shared with unexpected URL format)
+                    AppLogger.w("INDIR", "yt-dlp başarısız (${ytResult.exceptionOrNull()?.message}), yerel IG deneniyor...")
                     onProgress(-1f, "Instagram fotoğraf/medya çözücü deneniyor...")
                     val nativeFiles = instagramExtractor.resolveAndDownload(cleanUrl, workDir) { msg, prog ->
                         onProgress(prog, msg)
@@ -95,6 +101,7 @@ class DownloadCoordinator(
                     platform = platform,
                     preferredTitle = file.nameWithoutExtension
                 )
+                AppLogger.i("GALERI", "Kaydedildi: ${published.relativePath} (${published.sizeBytes / 1024} KB)")
                 DownloadItem(
                     id = UUID.randomUUID().toString(),
                     title = published.displayName,
@@ -109,7 +116,11 @@ class DownloadCoordinator(
             }
 
             historyStore.addItems(savedItems)
+            AppLogger.i("INDIR", "Tamamlandı: ${savedItems.size} dosya kaydedildi.")
             savedItems
+        } catch (e: Exception) {
+            AppLogger.e("INDIR", "İndirme başarısız: ${e.message}", e)
+            throw e
         } finally {
             workDir.deleteRecursively()
         }

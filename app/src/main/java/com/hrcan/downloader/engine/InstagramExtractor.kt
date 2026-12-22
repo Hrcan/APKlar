@@ -1,6 +1,7 @@
 package com.hrcan.downloader.engine
 
 import com.hrcan.downloader.auth.InstagramAuthManager
+import com.hrcan.downloader.log.AppLogger
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -49,6 +50,7 @@ class InstagramExtractor(
     ): List<File> {
         onStatus("Instagram bağlantısı çözümleniyor...", -1f)
         val resolvedUrl = resolveRedirectUrl(rawUrl)
+        AppLogger.i("IG", "Çözümlenen URL: $resolvedUrl (Girişli: ${authManager.isLoggedIn()})")
 
         val mediaItems = mutableListOf<ExtractedMedia>()
 
@@ -56,8 +58,11 @@ class InstagramExtractor(
         val storyMatch = STORY_REGEX.find(resolvedUrl)
         if (storyMatch != null) {
             val storyId = storyMatch.groupValues[2]
+            AppLogger.i("IG", "Hikaye algılandı, storyId=$storyId")
             if (authManager.isLoggedIn()) {
                 mediaItems.addAll(fetchViaPrivateMediaInfo(storyId))
+            } else {
+                AppLogger.w("IG", "Hikaye indirmek için Instagram girişi gerekli.")
             }
         }
 
@@ -66,18 +71,18 @@ class InstagramExtractor(
         if (mediaItems.isEmpty() && codeMatch != null) {
             val shortcode = codeMatch.groupValues[1]
             val mediaId = shortcodeToMediaId(shortcode)
+            AppLogger.i("IG", "Shortcode=$shortcode -> mediaId=$mediaId")
 
-            // 2a) Authenticated API gives full carousel (all photos + videos) in original resolution
             if (authManager.isLoggedIn() && mediaId != null) {
                 mediaItems.addAll(fetchViaPrivateMediaInfo(mediaId))
             }
 
-            // 2b) Public embed page fallback (works without login for many public posts/photos)
             if (mediaItems.isEmpty()) {
                 mediaItems.addAll(fetchViaEmbedPage(shortcode))
             }
         }
 
+        AppLogger.i("IG", "Bulunan medya sayısı: ${mediaItems.size}")
         if (mediaItems.isEmpty()) return emptyList()
 
         val downloaded = mutableListOf<File>()
@@ -113,7 +118,8 @@ class InstagramExtractor(
             client.newCall(req).execute().use { resp ->
                 resp.request.url.toString()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLogger.w("IG", "Yönlendirme çözülemedi: ${e.message}")
             url
         }
     }
@@ -150,11 +156,13 @@ class InstagramExtractor(
 
         return try {
             client.newCall(request).execute().use { resp ->
+                AppLogger.i("IG-API", "HTTP ${resp.code} ($apiUrl)")
                 if (!resp.isSuccessful) return emptyList()
                 val body = resp.body?.string() ?: return emptyList()
                 parseMediaInfoJson(body)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLogger.e("IG-API", "API hatası: ${e.message}", e)
             emptyList()
         }
     }
@@ -233,12 +241,12 @@ class InstagramExtractor(
 
         return try {
             client.newCall(reqBuilder.build()).execute().use { resp ->
+                AppLogger.i("IG-EMBED", "HTTP ${resp.code} ($embedUrl)")
                 if (!resp.isSuccessful) return emptyList()
                 val html = resp.body?.string() ?: return emptyList()
                 val found = mutableListOf<ExtractedMedia>()
                 val title = "instagram_$shortcode"
 
-                // Prefer video_url if present in embedded JSON
                 val videoRegex = Regex(""""video_url"\s*:\s*"(https?:[^"]+)"""")
                 val videoMatches = videoRegex.findAll(html).map { unescapeJsonUrl(it.groupValues[1]) }.distinct().toList()
                 if (videoMatches.isNotEmpty()) {
@@ -248,7 +256,6 @@ class InstagramExtractor(
                     return found
                 }
 
-                // Otherwise extract display_url images (deduplicated)
                 val imgRegex = Regex(""""display_url"\s*:\s*"(https?:[^"]+)"""")
                 val imgMatches = imgRegex.findAll(html).map { unescapeJsonUrl(it.groupValues[1]) }.distinct().toList()
                 if (imgMatches.isNotEmpty()) {
@@ -258,7 +265,6 @@ class InstagramExtractor(
                     return found
                 }
 
-                // Last resort: EmbeddedMediaImage tag in embed HTML
                 val embedImgRegex = Regex("""class="EmbeddedMediaImage"[^>]*src="([^"]+)"""")
                 embedImgRegex.find(html)?.let { match ->
                     val url = match.groupValues[1].replace("&amp;", "&")
@@ -267,7 +273,8 @@ class InstagramExtractor(
 
                 found
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLogger.e("IG-EMBED", "Embed çözümleme hatası: ${e.message}", e)
             emptyList()
         }
     }
@@ -304,6 +311,7 @@ class InstagramExtractor(
                     }
                 }
             }
+            AppLogger.i("IG", "Dosya indirildi: ${target.name} (${copied / 1024} KB)")
         }
     }
 }
